@@ -145,6 +145,36 @@ describe("proxy environment resolution", () => {
     expect(selectProxyForUrl("https://api.internal/v1", env)).toBeUndefined()
   })
 
+  it("honors normalized macOS subnet exceptions when selecting the update proxy", () => {
+    const env = {
+      HTTPS_PROXY: "http://proxy.corp:8080",
+      NO_PROXY: mergeNoProxy([], ["10/8", "169.254/16", "2001:db8:1234::/48"]),
+    }
+    for (const host of ["10.0.0.0", "10.255.255.255", "169.254.10.20", "[2001:db8:1234::1]"]) {
+      expect(selectProxyForUrl(`https://${host}/releases`, env)).toBeUndefined()
+    }
+    for (const host of ["11.0.0.1", "169.255.10.20", "[2001:db8:1235::1]", "updates.corp"]) {
+      expect(selectProxyForUrl(`https://${host}/releases`, env)).toBe(env.HTTPS_PROXY)
+    }
+  })
+
+  it.each([
+    ["0.0.0.0/0", "192.0.2.1"],
+    ["192.0.2.1/32", "192.0.2.1"],
+    ["::/0", "[2001:db8::1]"],
+    ["2001:db8::1/128", "[2001:db8::1]"],
+  ])("accepts the boundary subnet %s for %s", (rule, host) => {
+    expect(selectProxyForUrl(`https://${host}/releases`, { HTTPS_PROXY: "http://proxy:8080", NO_PROXY: rule }))
+      .toBeUndefined()
+  })
+
+  it("ignores invalid subnet exceptions without disabling the proxy", () => {
+    for (const rule of ["10.0.0.0/33", "10.0.0.0/-1", "10.0.0.0/8extra", "2001:db8::/129", "updates.corp/8"]) {
+      expect(selectProxyForUrl("https://10.1.2.3/releases", { HTTPS_PROXY: "http://proxy:8080", NO_PROXY: rule }))
+        .toBe("http://proxy:8080")
+    }
+  })
+
   it("formats macOS open --env arguments only for defined proxy variables", () => {
     expect(macOpenProxyEnvArguments({
       HTTPS_PROXY: "http://proxy:8080",

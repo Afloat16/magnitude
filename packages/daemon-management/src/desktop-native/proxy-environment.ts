@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { BlockList, isIP } from "node:net"
 import { Effect } from "effect"
 
 export type ProcessEnvironment = Readonly<Record<string, string | undefined>>
@@ -290,6 +291,17 @@ export const selectProxyForUrl = (
 }
 
 const matchesNoProxyHost = (host: string, rule: string): boolean => {
+  if (rule.includes("/")) {
+    const subnet = /^([^/]+)\/(\d+)$/.exec(rule)
+    if (!subnet) return false
+    const family = isIP(subnet[1]!)
+    const prefix = Number(subnet[2])
+    if (family === 0 || isIP(host) !== family || prefix > (family === 4 ? 32 : 128)) return false
+    const addresses = new BlockList()
+    const type = family === 4 ? "ipv4" : "ipv6"
+    addresses.addSubnet(subnet[1]!, prefix, type)
+    return addresses.check(host, type)
+  }
   const normalized = rule.startsWith("*.") ? rule.slice(1) : rule
   if (normalized.startsWith(".")) {
     return host === normalized.slice(1) || host.endsWith(normalized)
