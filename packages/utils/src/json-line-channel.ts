@@ -55,11 +55,19 @@ export const sendJsonLine = <A, I>(socket: Duplex, schema: Schema.Schema<A, I>, 
   yield* Effect.async<void, JsonLineChannelFailed>(resume => {
     if (socket.destroyed || !socket.writable) return resume(Effect.fail(new JsonLineChannelFailed({ message: "Control channel is closed" })))
     const onError = (error: Error) => resume(Effect.fail(new JsonLineChannelFailed({ message: error.message })))
-    socket.on("error", onError)
-    socket.write(`${encoded}\n`, error => {
+    const cleanup = () => {
       socket.off("error", onError)
+      socket.off("close", cleanup)
+    }
+    socket.on("error", onError)
+    socket.once("close", cleanup)
+    socket.write(`${encoded}\n`, error => {
+      // A failed write emits its stream error after invoking this callback.
+      if (error) setImmediate(cleanup)
+      else cleanup()
       resume(error ? Effect.fail(new JsonLineChannelFailed({ message: error.message })) : Effect.void)
     })
-    return Effect.sync(() => socket.off("error", onError))
+    // The native write can outlive Effect cancellation or timeout. Its callback
+    // (or socket close) owns cleanup so a late failure still has an error handler.
   }).pipe(Effect.timeoutFail({ duration: "2 seconds", onTimeout: () => new JsonLineChannelFailed({ message: "Control write timed out" }) }))
 })
