@@ -156,6 +156,8 @@ export const ChatServiceLive = Layer.scoped(
     const changes = yield* AcnChanges
     const inference = yield* ChatInference
     const listChanged = changes.publish({ operation: Chat.list._tag })
+    // A rename's durable write and live publication are one ordered operation.
+    const renameLock = yield* Effect.makeSemaphore(1)
 
     const instances = yield* makeInstances({
       open: (chatId: SessionId, removed: Effect.Effect<void, ChatStoreError>) => Effect.gen(function* () {
@@ -326,7 +328,7 @@ export const ChatServiceLive = Layer.scoped(
               return Effect.fail(new ChatNotFound({ chatId }))
           }
         })
-      )),
+      )).pipe(Effect.uninterruptible, renameLock.withPermits(1)),
       stop: (input) => withChat(input.chatId, (instance) =>
         decide(instance, instance.facade.mutations.stop(input), notFound(input.chatId))),
       remove: (chatId) => instances.remove(chatId).pipe(Effect.mapError(storageFailed), Effect.ensuring(listChanged)),
