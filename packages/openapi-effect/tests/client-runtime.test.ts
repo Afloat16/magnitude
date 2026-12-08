@@ -30,6 +30,37 @@ const descriptor = {
 } as const;
 
 describe("generated stream client runtime", () => {
+  it.each(["\n\n", "\r\r", "\r\n\r\n", "\r\n\n", "\n\r\n", "\r\n\r", "\r\r\n", "\n\r"])(
+    "decodes SSE line-ending combinations %j independently of chunk boundaries", async (boundary) => {
+      const bytes = new TextEncoder().encode(`data: {"value":1}${boundary}data: [DONE]${boundary}`);
+      for (const size of [1, 2, 3, 5, bytes.length]) {
+        let offset = 0;
+        const http = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request,
+          new Response(new ReadableStream({ pull(controller) {
+            if (offset >= bytes.length) controller.close();
+            else { controller.enqueue(bytes.slice(offset, offset + size)); offset += size; }
+          } })),
+        )));
+        const call = makeStreamOperation(http, { baseUrl: "http://127.0.0.1:1" }, descriptor);
+        const values = await Effect.runPromise(call({
+          path: { model_id: "model" }, urlParams: { follow: false }, payload: { count: 1 },
+        }).pipe(Effect.flatMap((response) => Stream.runCollect(response.events))));
+        expect(Chunk.toReadonlyArray(values)).toEqual([{ value: 1 }]);
+      }
+    },
+  );
+
+  it.each(["", "\n", "\r\n"])("rejects a sentinel truncated before its blank line (%j)", async (ending) => {
+    const http = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request,
+      new Response(`data: {"value":1}\n\ndata: [DONE]${ending}`),
+    )));
+    const call = makeStreamOperation(http, { baseUrl: "http://127.0.0.1:1" }, descriptor);
+    const failure = await Effect.runPromise(call({
+      path: { model_id: "model" }, urlParams: { follow: false }, payload: { count: 1 },
+    }).pipe(Effect.flatMap((response) => Stream.runDrain(response.events)), Effect.flip));
+    expect(failure).toBeInstanceOf(GeneratedClientIncompleteStreamError);
+  });
+
   it("executes ordinary descriptors with the same typed response boundary", async () => {
     const operation = {
       operationId: "getFixture",

@@ -380,21 +380,30 @@ const utf8Bytes = (value: string): number =>
 
 class SseFramer {
   private buffer = "";
+  private skipLeadingLf = false;
+
+  // CRLF is one line ending, while each CR or LF is also a valid line ending.
+  private readonly boundary = /(?:\r\n|\r(?!\n)|\n)(?:\r\n|\r(?!\n)|\n)/;
 
   constructor(private readonly maxFrameBytes: number) {}
 
   push(chunk: string): ReadonlyArray<WireEvent> {
+    if (this.skipLeadingLf && chunk.length > 0) {
+      if (chunk.startsWith("\n")) chunk = chunk.slice(1);
+      this.skipLeadingLf = false;
+    }
     this.buffer += chunk;
     const events: WireEvent[] = [];
-    let match = /\r\n\r\n|\n\n|\r\r/.exec(this.buffer);
+    let match = this.boundary.exec(this.buffer);
     while (match !== null) {
       const block = this.buffer.slice(0, match.index);
       if (utf8Bytes(block) > this.maxFrameBytes)
         throw new Error(`SSE frame exceeds ${this.maxFrameBytes} bytes`);
       this.buffer = this.buffer.slice(match.index + match[0].length);
+      this.skipLeadingLf = this.buffer.length === 0 && match[0].endsWith("\r");
       const event = parseSseBlock(block);
       if (Option.isSome(event)) events.push(event.value);
-      match = /\r\n\r\n|\n\n|\r\r/.exec(this.buffer);
+      match = this.boundary.exec(this.buffer);
     }
     if (utf8Bytes(this.buffer) > this.maxFrameBytes)
       throw new Error(`SSE frame exceeds ${this.maxFrameBytes} bytes`);
@@ -402,10 +411,9 @@ class SseFramer {
   }
 
   finish(): ReadonlyArray<WireEvent> {
-    if (this.buffer.length === 0) return [];
-    const block = this.buffer;
+    // EOF does not dispatch an event: a blank line must terminate every SSE event.
     this.buffer = "";
-    return Option.toArray(parseSseBlock(block));
+    return [];
   }
 }
 
