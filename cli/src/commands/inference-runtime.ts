@@ -473,7 +473,11 @@ export const devicesViewFromHardware = (hardware: LocalInferenceHardware): Devic
   )
   const discrete = roles.devices.filter(({ dedicatedMemoryBytes }) => Option.isSome(dedicatedMemoryBytes))
   const list = discrete.length > 0 ? discrete : roles.devices
-  const devices: DeviceEntryView[] = list.map((device, index) => {
+  // Device numbers name hardware, so selecting a GPU must not move it to the first number.
+  const ordinals = new Map(hardware.accelerators.map((accelerator, index) => [accelerator.acceleratorId, index] as const))
+  const ordered = [...list].sort((left, right) =>
+    ordinals.get(left.accelerator.acceleratorId)! - ordinals.get(right.accelerator.acceleratorId)!)
+  const devices: DeviceEntryView[] = ordered.map((device, index) => {
     const activeExec = device.accelerator.executors.find((e) => activeIds.has(e.deviceId))
     const primaryExec = activeExec ?? device.accelerator.executors[0]
     return {

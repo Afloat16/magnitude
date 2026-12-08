@@ -1517,6 +1517,46 @@ describe("hardware output", () => {
     expect(table).toContain("Active")
   })
 
+  it("keeps device numbers stable when the same GPU selection is applied again", async () => {
+    const base = makeHardware()
+    const deviceIds = ["cuda:0", "cuda:1"].map(id => LocalInferenceDeviceIdSchema.make(id))
+    const domains = ["gpu-0-vram", "gpu-1-vram"].map(id => LocalInferenceMemoryDomainIdSchema.make(id))
+    let hardware: LocalInferenceHardware = {
+      ...base,
+      accelerators: deviceIds.map((deviceId, index) => ({
+        acceleratorId: LocalInferenceAcceleratorIdSchema.make(`gpu-${index}`),
+        name: `GPU ${index + 1}`,
+        executors: [{ deviceId, backend: "cuda", memoryDomainIds: [domains[index]!] }],
+      })),
+      memoryDomains: [...base.memoryDomains, ...domains.map(memoryDomainId => ({
+        memoryDomainId, kind: "PhysicalDevice" as const, totalBytes: 24 * GiB, availableBytes: Option.some(24 * GiB),
+      }))],
+      activeDeviceId: deviceIds[0]!,
+      activeDeviceIds: deviceIds,
+      deviceSelectionMode: "automatic",
+    }
+    const setGpuDevices = vi.fn((change: { mode: "automatic" | "custom"; deviceIds: readonly string[] }) => {
+      hardware = { ...hardware, deviceSelectionMode: change.mode,
+        activeDeviceId: LocalInferenceDeviceIdSchema.make(change.deviceIds[0]!),
+        activeDeviceIds: change.deviceIds.map(id => LocalInferenceDeviceIdSchema.make(id)) }
+      return Effect.succeed(change)
+    })
+    const client = { models: { getLocalEnvironment: () => Effect.sync(() => hardware) }, configuration: { setGpuDevices } } as unknown as CliModelsClient
+    const outputs: string[] = []
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await capture(() => setDevices(["2"], { json: true }).pipe(
+        Effect.provideService(CliModelsConnection, { connect: Effect.succeed(client) }),
+      ))
+      expect(result.stderr).toBe("")
+      outputs.push(result.stdout)
+    }
+    expect(setGpuDevices.mock.calls.map(([change]) => change.deviceIds)).toEqual([["cuda:1"], ["cuda:1"]])
+    for (const output of outputs) {
+      expect(JSON.parse(output).devices.map(({ index, active }: { index: number; active: boolean }) => ({ index, active })))
+        .toEqual([{ index: 1, active: false }, { index: 2, active: true }])
+    }
+  })
+
   it("prints the updated custom device snapshot from magnitude devices set --json", async () => {
     const GiB = 1024 ** 3
     const system = LocalInferenceMemoryDomainIdSchema.make("host-ram")
