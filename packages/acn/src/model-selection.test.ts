@@ -55,4 +55,25 @@ describe('ModelSelection', () => {
     }))
     expect(result.favorites).toEqual([identity('remote', 'shared')])
   })
+
+  it('keeps every explicit favorite while bounding automatic recency', async () => {
+    const models = Array.from({ length: 40 }, (_, index) => identity('local', `model-${index}`))
+    const result = await Effect.runPromise(Effect.gen(function* () {
+      const state = yield* makeTestModelState(emptyState)
+      const service = makeModelSelection(state)
+      for (const model of models) {
+        yield* service.setFavorite(model, true)
+        yield* service.recordUse(PRIMARY_SLOT_ID, model)
+      }
+      const saved = yield* service.get
+      yield* service.setFavorite(models[0]!, true)
+      const reordered = yield* service.get
+      yield* service.setFavorite(models[0]!, false)
+      return { saved, reordered, removed: yield* service.get }
+    }))
+    expect(result.saved.favorites).toEqual([...models].reverse())
+    expect(result.saved.recentModels.primary).toEqual([...models].reverse().slice(0, 32))
+    expect(result.reordered.favorites).toEqual([models[0], ...models.slice(1).reverse()])
+    expect(result.removed.favorites).toEqual(models.slice(1).reverse())
+  })
 })

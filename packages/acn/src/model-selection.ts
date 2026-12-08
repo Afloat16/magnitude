@@ -55,7 +55,7 @@ const moveToFront = (
 ): readonly ProviderModelIdentity[] => [
   model,
   ...values.filter((candidate) => !matches(candidate, model)),
-].slice(0, RECENCY_LIMIT)
+]
 
 const select = (state: ModelState): ModelSelectionState => ({
   slots: state.slots,
@@ -101,7 +101,7 @@ export const makeModelSelection = (
         [slotKey(slotId)]: moveToFront(current.recentModels[slotKey(slotId)], {
           providerId: selected.providerId,
           providerModelId: selected.providerModelId,
-        }),
+        }).slice(0, RECENCY_LIMIT),
       }),
     }),
   })).pipe(Effect.asVoid),
@@ -109,7 +109,7 @@ export const makeModelSelection = (
     ...current,
     recentModels: {
       ...current.recentModels,
-      [slotKey(slotId)]: moveToFront(current.recentModels[slotKey(slotId)], model),
+      [slotKey(slotId)]: moveToFront(current.recentModels[slotKey(slotId)], model).slice(0, RECENCY_LIMIT),
     },
   })).pipe(Effect.asVoid),
   setFavorite: (model, favorite) => state.update((current) => ({
