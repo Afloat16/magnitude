@@ -70,7 +70,7 @@ export const makeUnixOwnedChildSpawner = Effect.gen(function* () {
       const runtime = yield* Effect.runtime<never>()
       const publishExit = (code: number) => Runtime.runSync(runtime)(
         output.record(`${basename(command.executable)} exited with code ${code}`).pipe(Effect.zipRight(Deferred.succeed(exited, code))))
-      const append = (chunk: Buffer) => Runtime.runSync(runtime)(output.append(chunk))
+      const append = (pipe: "stdout" | "stderr") => (chunk: Buffer) => Runtime.runSync(runtime)(output.append(chunk, pipe))
       // Own the raw handle before any interruptible identity observation.
       const child = yield* Effect.acquireRelease(
         Effect.async<ChildProcess, OwnedChildSpawnFailed>(resume => {
@@ -79,8 +79,8 @@ export const makeUnixOwnedChildSpawner = Effect.gen(function* () {
             stdio: ["pipe", "pipe", "pipe", "pipe"],
             env: command.environment,
           })
-          child.stderr?.on("data", append)
-          child.stdout?.on("data", append)
+          child.stderr?.on("data", append("stderr"))
+          child.stdout?.on("data", append("stdout"))
           child.once("exit", code => publishExit(code ?? 1))
           child.once("spawn", () => resume(Effect.succeed(child)))
           child.once("error", error => {

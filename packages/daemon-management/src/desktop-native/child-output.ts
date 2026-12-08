@@ -30,10 +30,10 @@ export const makeChildOutput = (mode: ChildOutputMode, log: Option.Option<LogFil
     }),
   )
   const logged = (text: string | Uint8Array) => Option.match(log, { onNone: () => Effect.void, onSome: file => file.append(text) })
-  return {
-    diagnosticTail: Ref.get(tail).pipe(Effect.map(bytes => bytes.toString("utf8"))),
-    record: (note: string) => logged(`[${new Date().toISOString()}] ${note}\n`),
-    append: (chunk: Uint8Array) => logged(chunk).pipe(Effect.zipRight(Ref.update(tail, bytes => chunk.length >= 16_384
+  const append = (text: string) => {
+    if (!text) return Effect.void
+    const chunk = Buffer.from(text)
+    return logged(text).pipe(Effect.zipRight(Ref.update(tail, bytes => chunk.length >= 16_384
       ? Buffer.from(chunk.subarray(chunk.length - 16_384))
       : Buffer.concat([bytes.subarray(Math.max(0, bytes.length + chunk.length - 16_384)), chunk])).pipe(
       Effect.zipRight(Effect.sync(() => {
@@ -51,6 +51,16 @@ export const makeChildOutput = (mode: ChildOutputMode, log: Option.Option<LogFil
           enabled = false
         }
       })),
-    ))),
+    )))
+  }
+  // Pipe boundaries own decoding state: stdout, stderr, and lifecycle notes can interleave.
+  const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
+  yield* Effect.addFinalizer(() => Effect.forEach(Object.values(decoders), decoder =>
+    Effect.suspend(() => append(decoder.decode())), { discard: true }))
+  return {
+    diagnosticTail: Ref.get(tail).pipe(Effect.map(bytes => bytes.toString("utf8"))),
+    record: (note: string) => logged(`[${new Date().toISOString()}] ${note}\n`),
+    append: (chunk: Uint8Array, pipe: keyof typeof decoders = "stdout") =>
+      Effect.suspend(() => append(decoders[pipe].decode(chunk, { stream: true }))),
   }
 })
