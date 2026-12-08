@@ -15,6 +15,7 @@ const decoder = new TextDecoder()
  * the caller: output queues (dropping when the disk falls behind) and a scoped fiber writes it, and a
  * file that cannot be opened or written is skipped. Closing the scope writes what is still queued.
  * Hugging Face tokens and `Authorization` credentials are redacted before anything is written.
+ * An individual chunk larger than the file limit retains its most recent complete UTF-8 characters.
  */
 export const openLogFile = (file: string, maxBytes: number) => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
@@ -55,6 +56,12 @@ export const openLogFile = (file: string, maxBytes: number) => Effect.gen(functi
     Effect.flatMap(first => Queue.takeAll(queue).pipe(Effect.flatMap(rest => write([first, ...Chunk.toReadonlyArray(rest)])))),
   )).pipe(Effect.forever, Effect.forkScoped)
   return {
-    append: text => Queue.offer(queue, encoder.encode(redactSecrets(typeof text === "string" ? text : decoder.decode(text)))).pipe(Effect.asVoid),
+    append: text => {
+      const bytes = encoder.encode(redactSecrets(typeof text === "string" ? text : decoder.decode(text)))
+      let start = Math.max(0, bytes.length - maxBytes)
+      // Retain recent diagnostics without starting the file in the middle of a character.
+      while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++
+      return Queue.offer(queue, start === 0 ? bytes : bytes.slice(start)).pipe(Effect.asVoid)
+    },
   } satisfies LogFile
 })

@@ -50,6 +50,22 @@ describe("openLogFile", () => {
     expect(readFileSync(`${file}.1`, "utf8")).toBe("x".repeat(20))
   })
 
+  test("keeps a bounded diagnostic tail when one append exceeds the file limit", async () => {
+    const file = join(directory(), "service.log")
+    const output = "large child diagnostic: " + "世".repeat(100) + " final line\n"
+    await run(Effect.gen(function* () {
+      const log = yield* openLogFile(file, 64)
+      yield* log.append("earlier\n")
+      yield* log.append(output)
+    }))
+    const bytes = readFileSync(file)
+    expect(bytes.length).toBeLessThanOrEqual(64)
+    const tail = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    expect(output.endsWith(tail)).toBe(true)
+    expect(tail.endsWith(" final line\n")).toBe(true)
+    expect(readFileSync(`${file}.1`, "utf8")).toBe("earlier\n")
+  })
+
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("an unwritable location is skipped without failing", async () => {
     const parent = directory()
     chmodSync(parent, 0o500)
