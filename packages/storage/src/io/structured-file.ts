@@ -90,10 +90,16 @@ const deepestUniquePaths = (
   );
 };
 
-const removeAtPath = (
+interface RemovalTarget {
+  readonly parent: Record<PropertyKey, unknown> | unknown[];
+  readonly key: PropertyKey;
+  readonly path: ReadonlyArray<PropertyKey>;
+}
+
+const removalTarget = (
   root: unknown,
   path: ReadonlyArray<PropertyKey>
-): ReadonlyArray<PropertyKey> | null => {
+): RemovalTarget | null => {
   if (path.length === 0 || path.some((part) => forbiddenPathKeys.has(part))) return null;
 
   const nodes: Array<{ readonly parent: Record<PropertyKey, unknown> | unknown[]; readonly key: PropertyKey }> = [];
@@ -111,13 +117,7 @@ const removeAtPath = (
 
   const target = nodes.at(-1);
   if (!target) return null;
-  if (Array.isArray(target.parent)) {
-    if (typeof target.key !== "number") return null;
-    target.parent.splice(target.key, 1);
-  } else {
-    delete target.parent[target.key];
-  }
-  return path.slice(0, nodes.length);
+  return { ...target, path: path.slice(0, nodes.length) };
 };
 
 const countJsonNodes = (value: unknown): number => {
@@ -200,9 +200,16 @@ export const readRecoverableStructuredFile = <A, I, R>(
         break;
       }
 
-      // Removing higher array indexes first prevents index shifts from changing
-      // which element a later path identifies.
-      const ordered = [...paths].sort((left, right) => {
+      // Resolve missing required fields before mutating: several failures can name
+      // the same enclosing array entry. Remove that entry once, never its valid neighbour.
+      const targets = paths.map((path) => removalTarget(candidate, path))
+        .filter((target): target is RemovalTarget => target !== null);
+      const distinct = targets.filter((target, index) =>
+        targets.findIndex((other) => samePath(other.path, target.path)) === index
+        && !targets.some((other) => isStrictPrefix(other.path, target.path))
+      );
+      // Removing higher array indexes first preserves the resolved targets.
+      const ordered = distinct.sort(({ path: left }, { path: right }) => {
         const commonLength = Math.min(left.length, right.length);
         for (let index = 0; index < commonLength; index += 1) {
           const leftPart = left[index];
@@ -216,9 +223,9 @@ export const readRecoverableStructuredFile = <A, I, R>(
         return right.length - left.length;
       });
       let madeProgress = false;
-      for (const issuePath of ordered) {
-        const removed = removeAtPath(candidate, issuePath);
-        if (!removed) continue;
+      for (const { parent, key, path: removed } of ordered) {
+        if (Array.isArray(parent)) parent.splice(key as number, 1);
+        else delete parent[key];
         madeProgress = true;
         if (!removedPaths.some((existing) => samePath(existing, removed))) removedPaths.push(removed);
       }

@@ -113,6 +113,25 @@ describe("structured file", () => {
     expect(result.value).toEqual({ values: [{ value: 2 }, { value: 4 }] });
   });
 
+  it("does not remove valid siblings when one array entry is missing multiple required fields", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "magnitude-structured-"));
+    const path = join(dir, "value.json");
+    const schema = Schema.Struct({
+      models: Schema.Array(Schema.Struct({ name: Schema.String, size: Schema.Number })),
+    });
+    const kept = [{ name: "first valid model", size: 2 }, { name: "second valid model", size: 4 }];
+    await Bun.write(path, JSON.stringify({ models: [{}, kept[0], {}, kept[1]] }));
+
+    const result = await run(readRecoverableStructuredFile(path, schema, {
+      rootDefault: () => ({ models: [] }),
+    }));
+
+    expect(result._tag).toBe("Present");
+    if (result._tag !== "Present") return;
+    expect(result.value).toEqual({ models: kept });
+    expect(result.recovery.resetRoot).toBe(false);
+  });
+
   it("distinguishes malformed JSON and resets an invalid root", async () => {
     const dir = await mkdtemp(join(tmpdir(), "magnitude-structured-"));
     const path = join(dir, "value.json");
