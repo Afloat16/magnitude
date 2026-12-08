@@ -139,8 +139,8 @@ export const signInDevice = (
     Effect.onInterrupt(() => client.huggingFace.cancelHuggingFaceSignIn({ attemptId: Option.some(start.attemptId) }).pipe(Effect.ignore)),
   )
   if (outcome._tag !== "SignedIn") return yield* attemptIncomplete(outcome)
-  const account = yield* client.huggingFace.getHuggingFaceAccount({})
-  return account._tag === "SignedIn" ? account : { _tag: "SignedIn" as const, username: outcome.username, avatarUrl: Option.none<string>() }
+  // The completed attempt owns this result; the global account can already belong to a later sign-in.
+  return { _tag: "SignedIn" as const, username: outcome.username, avatarUrl: Option.none<string>() }
 })
 
 export const signInToHuggingFace = (

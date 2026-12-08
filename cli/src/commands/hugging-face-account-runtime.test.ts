@@ -154,6 +154,24 @@ describe("hf login", () => {
     expect(replaced.huggingFace.getHuggingFaceSignInAttempt).toHaveBeenCalledWith({ attemptId: ATTEMPT })
   })
 
+  it("reports its completed attempt even when another client changes the current account", async () => {
+    const laterAccount: HuggingFaceAccount = { _tag: "SignedIn", username: "bob", avatarUrl: Option.some("https://hf.co/bob.png") }
+    const result = await login([SUCCEEDED], true, laterAccount)
+    const lines = result.stdout.trimEnd().split("\n")
+    expect(JSON.parse(lines[1]!)).toEqual({ _tag: "SignedIn", username: "alice" })
+    expect(result.stderr).toBe("")
+    expect(result.exitCode).toBe(0)
+  })
+
+  it("does not turn a completed sign-in into a failure when a later account read is unavailable", async () => {
+    const service = fakeService([SUCCEEDED])
+    service.huggingFace.getHuggingFaceAccount.mockImplementation(() => Effect.fail(new Error("service disconnected")) as never)
+    const result = await capture(signInToHuggingFace({}, Duration.zero), service.client)
+    expect(result.stdout).toContain("Signed in to Hugging Face as alice\n")
+    expect(result.stderr).toBe("")
+    expect(result.exitCode).toBe(0)
+  })
+
   it("reports a sign-in Hugging Face wouldn't start", async () => {
     const failure = new HuggingFaceSignInFailed({ message: "Magnitude couldn’t reach Hugging Face. Check your internet connection, then try again." })
     const service = fakeService([SUCCEEDED])
