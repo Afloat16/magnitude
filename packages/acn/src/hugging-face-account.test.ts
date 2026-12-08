@@ -1,7 +1,7 @@
 import { FetchHttpClient } from "@effect/platform"
 import { RpcTest } from "@effect/rpc"
 import { BunFileSystem, BunPath } from "@effect/platform-bun"
-import { Clock, Duration, Effect, Encoding, Layer, Option, Redacted, Schedule, Stream } from "effect"
+import { Clock, Duration, Effect, Either, Encoding, Fiber, Layer, Option, Redacted, Schedule, Stream } from "effect"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { mkdtemp, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
@@ -36,6 +36,7 @@ const startStubHub = () => {
     status: 200,
     body: { device_code: "device-1", user_code: "ABCD-EFGH", verification_uri: "https://huggingface.co/oauth/device", expires_in: 600, interval: 1 },
   }
+  let heldDevice: { readonly entered: () => void; readonly wait: Promise<void> } | undefined
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -43,6 +44,9 @@ const startStubHub = () => {
       const url = new URL(request.url)
       if (url.pathname === "/oauth/device") {
         deviceRequests.push(new URLSearchParams(await request.text()))
+        const held = heldDevice
+        heldDevice = undefined
+        if (held !== undefined) { held.entered(); await held.wait }
         return Response.json(deviceReply.body, { status: deviceReply.status })
       }
       if (url.pathname === "/oauth/token") {
@@ -65,6 +69,14 @@ const startStubHub = () => {
     reply: (...replies: TokenReply[]) => { tokenReplies = [...tokenReplies, ...replies] },
     otherwise: (reply: TokenReply) => { fallbackReply = reply },
     device: (reply: TokenReply) => { deviceReply = reply },
+    holdNextDevice: () => {
+      let entered!: () => void
+      let release!: () => void
+      const requested = new Promise<void>((resolve) => { entered = resolve })
+      const wait = new Promise<void>((resolve) => { release = resolve })
+      heldDevice = { entered, wait }
+      return { requested, release }
+    },
     stop: () => server.stop(true),
   }
 }
@@ -251,6 +263,22 @@ describe("Hugging Face sign-in", () => {
       return yield* waitFor(account.account, (current) => current._tag === "SignedOut")
     }))
     expect(refused).toEqual({ _tag: "SignedOut", reason: Option.some("Expired") })
+  })
+
+  it("cancels authorization already in flight before a device code arrives", async () => {
+    const held = hub.holdNextDevice()
+    const result = await run(Effect.gen(function* () {
+      const account = yield* HuggingFaceAccount
+      const pending = yield* Effect.fork(account.startDeviceSignIn.pipe(Effect.either))
+      yield* Effect.promise(() => held.requested)
+      yield* account.cancelSignIn(Option.none())
+      held.release()
+      return { authorization: yield* Fiber.join(pending), state: yield* account.account }
+    }).pipe(Effect.ensuring(Effect.sync(held.release))))
+
+    expect(Either.isLeft(result.authorization)).toBe(true)
+    expect(result.state).toEqual({ _tag: "SignedOut", reason: Option.none() })
+    expect(hub.tokenRequests).toEqual([])
   })
 
   it("stops polling when the sign-in is cancelled", async () => {

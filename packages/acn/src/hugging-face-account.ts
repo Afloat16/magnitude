@@ -364,7 +364,6 @@ export const HuggingFaceAccountLive: Layer.Layer<
 
   const startBrowserSignIn = Effect.gen(function* () {
     const attemptId = yield* begin("Browser")
-    const pkce = yield* makePkce
     const expectedState = randomToken(16)
     const authorization = yield* Deferred.make<string, OAuthFailure>()
     const callback = yield* Deferred.make<{ readonly code: Option.Option<string>; readonly error: Option.Option<string> }>()
@@ -389,6 +388,7 @@ export const HuggingFaceAccountLive: Layer.Layer<
         : callbackPage("Magnitude couldn’t sign in to Hugging Face", "Close this tab and try again from Magnitude.", 400)
     })
     const body = Effect.gen(function* () {
+      const pkce = yield* makePkce
       const server = yield* BunHttpServer.make({ hostname: "127.0.0.1", port: 0 })
       yield* server.serve(app)
       if (server.address._tag !== "TcpAddress") return yield* new OAuthUnavailable({ detail: "no loopback port" })
@@ -432,27 +432,40 @@ export const HuggingFaceAccountLive: Layer.Layer<
 
   const startDeviceSignIn = Effect.gen(function* () {
     const attemptId = yield* begin("Device")
-    const device = yield* postForm("/oauth/device", { client_id: settings.clientId, scope: settings.scopes }, DeviceAuthorization).pipe(
-      Effect.tapError(attemptFailed(attemptId)),
+    const authorization = yield* Deferred.make<{
+      readonly device: typeof DeviceAuthorization.Type
+      readonly interval: number
+      readonly expiresIn: number
+    }, OAuthFailure>()
+    const body = postForm("/oauth/device", { client_id: settings.clientId, scope: settings.scopes }, DeviceAuthorization).pipe(
+      Effect.flatMap((device) => {
+        const interval = Math.max(1, Math.ceil(device.interval ?? 5))
+        const expiresIn = Math.max(1, Math.ceil(device.expires_in))
+        // RFC 8628 polling: wait `interval` between attempts, add 5 seconds on `slow_down`, and keep
+        // waiting on `authorization_pending` or an unreachable server until the code expires.
+        const poll = (wait: number): Effect.Effect<HuggingFaceCredential, OAuthFailure> => Effect.sleep(Duration.seconds(wait)).pipe(
+          Effect.zipRight(exchange({ grant_type: DEVICE_CODE_GRANT, device_code: device.device_code })),
+          Effect.catchIf(
+            (failure) => failure._tag === "OAuthUnavailable"
+              || failure.error === "authorization_pending" || failure.error === "slow_down",
+            (failure) => poll(failure._tag === "OAuthRejected" && failure.error === "slow_down" ? wait + 5 : wait),
+          ),
+        )
+        return Deferred.succeed(authorization, { device, interval, expiresIn }).pipe(Effect.zipRight(poll(interval).pipe(
+          Effect.timeoutFail({ duration: Duration.seconds(expiresIn), onTimeout: () => new OAuthRejected({ error: "expired_token" }) }),
+        )))
+      }),
+      Effect.tapError((failure) => Deferred.fail(authorization, failure)),
+      Effect.ensuring(Deferred.fail(authorization, new OAuthUnavailable({ detail: "the sign-in ended" }))),
+    )
+    yield* runFlow(attemptId, body)
+    const { device, interval, expiresIn } = yield* Deferred.await(authorization).pipe(
       Effect.mapError((failure) => signInFailed(failure._tag === "OAuthUnavailable"
-        ? "Magnitude couldn’t reach Hugging Face. Check your internet connection, then try again."
+        ? failure.detail === "the sign-in ended"
+          ? "The Hugging Face sign-in ended before authorization completed."
+          : "Magnitude couldn’t reach Hugging Face. Check your internet connection, then try again."
         : "Hugging Face didn’t start the sign-in. Try again.")),
     )
-    const interval = Math.max(1, Math.ceil(device.interval ?? 5))
-    const expiresIn = Math.max(1, Math.ceil(device.expires_in))
-    // RFC 8628 polling: wait `interval` between attempts, add 5 seconds on `slow_down`, and keep
-    // waiting on `authorization_pending` or an unreachable server until the code expires.
-    const poll = (wait: number): Effect.Effect<HuggingFaceCredential, OAuthFailure> => Effect.sleep(Duration.seconds(wait)).pipe(
-      Effect.zipRight(exchange({ grant_type: DEVICE_CODE_GRANT, device_code: device.device_code })),
-      Effect.catchIf(
-        (failure) => failure._tag === "OAuthUnavailable"
-          || failure.error === "authorization_pending" || failure.error === "slow_down",
-        (failure) => poll(failure._tag === "OAuthRejected" && failure.error === "slow_down" ? wait + 5 : wait),
-      ),
-    )
-    yield* runFlow(attemptId, poll(interval).pipe(
-      Effect.timeoutFail({ duration: Duration.seconds(expiresIn), onTimeout: () => new OAuthRejected({ error: "expired_token" }) }),
-    ))
     return {
       attemptId,
       verificationUri: device.verification_uri,
