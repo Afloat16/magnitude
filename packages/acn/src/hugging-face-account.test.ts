@@ -158,7 +158,7 @@ describe("Hugging Face sign-in", () => {
       const stillSigningIn = yield* account.account
       const page = yield* Effect.promise(() =>
         fetch(`${redirect.href}?code=the-code&state=${authorize.searchParams.get("state")}`).then(async (response) => ({ status: response.status, text: await response.text() })))
-      return { authorize, redirect, forgedStatus: forged.status, stillSigningIn, page, state: yield* account.account, token: yield* account.token }
+      return { authorize, redirect, forgedStatus: forged.status, stillSigningIn, page, state: yield* account.account, credential: yield* account.credential }
     }))
     expect(result.authorize.origin + result.authorize.pathname).toBe(`${hub.url}/oauth/authorize`)
     expect(Object.fromEntries(result.authorize.searchParams)).toMatchObject({
@@ -183,7 +183,8 @@ describe("Hugging Face sign-in", () => {
     expect(hub.userinfoAuthorizations).toEqual(["Bearer hf_oauth_browser"])
     expect(result.state).toEqual({ _tag: "SignedIn", username: "ada", avatarUrl: Option.some("https://hf.co/avatars/ada.png") })
     expect(JSON.stringify(result.state)).not.toContain("hf_oauth")
-    expect(Option.map(result.token, Redacted.value)).toEqual(Option.some("hf_oauth_browser"))
+    expect(Option.map(result.credential, ({ accessToken }) => Redacted.value(accessToken))).toEqual(Option.some("hf_oauth_browser"))
+    expect(Option.map(result.credential, ({ username }) => username)).toEqual(Option.some("ada"))
     expect(published).toContain("GetHuggingFaceAccount")
     const saved = await Effect.runPromise(storedCredential.pipe(Effect.provideService(GlobalStorage, { root, paths: makeGlobalStoragePaths(root) })))
     expect(Option.map(saved, (credential: HuggingFaceCredential) => Redacted.value(credential.accessToken))).toEqual(Option.some("hf_oauth_browser"))
@@ -271,8 +272,8 @@ describe("Hugging Face sign-in", () => {
     const tokens = await run(Effect.gen(function* () {
       const account = yield* HuggingFaceAccount
       yield* account.startDeviceSignIn
-      return yield* account.tokenChanges.pipe(
-        Stream.filterMap((token) => Option.map(token, Redacted.value)),
+      return yield* account.credentialChanges.pipe(
+        Stream.filterMap((credential) => Option.map(credential, ({ accessToken }) => Redacted.value(accessToken))),
         Stream.take(2),
         Stream.runCollect,
         Effect.timeout("500 seconds"),
@@ -292,7 +293,7 @@ describe("Hugging Face sign-in", () => {
       yield* account.startDeviceSignIn
       yield* waitFor(account.account, (current) => current._tag === "SignedIn")
       const signedOut = yield* waitFor(account.account, (current) => current._tag === "SignedOut")
-      expect(Option.isNone(yield* account.token)).toBe(true)
+      expect(Option.isNone(yield* account.credential)).toBe(true)
       return signedOut
     }))
     expect(state).toEqual({ _tag: "SignedOut", reason: Option.some("SessionExpired") })
@@ -310,14 +311,14 @@ describe("Hugging Face sign-in", () => {
     const result = await run(Effect.gen(function* () {
       const account = yield* HuggingFaceAccount
       const restored = yield* account.account
-      const token = yield* account.token
+      const credential = yield* account.credential
       yield* account.signOut
-      return { restored, token, after: yield* account.account, tokenAfter: yield* account.token }
+      return { restored, credential, after: yield* account.account, credentialAfter: yield* account.credential }
     }))
     expect(result.restored).toMatchObject({ _tag: "SignedIn", username: "ada" })
-    expect(Option.map(result.token, Redacted.value)).toEqual(Option.some("hf_oauth_saved"))
+    expect(Option.map(result.credential, ({ accessToken }) => Redacted.value(accessToken))).toEqual(Option.some("hf_oauth_saved"))
     expect(result.after).toEqual({ _tag: "SignedOut", reason: Option.none() })
-    expect(Option.isNone(result.tokenAfter)).toBe(true)
+    expect(Option.isNone(result.credentialAfter)).toBe(true)
   })
 
   it("starts each attempt without the reason an earlier one left, and follows its own outcome", async () => {

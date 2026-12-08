@@ -60,12 +60,17 @@ export const HuggingFaceOAuthConfigLive = Layer.succeed(HuggingFaceOAuthConfig, 
  * The one Hugging Face sign-in shared by every client. ACN completes a browser (authorization code
  * with PKCE, redirected to a loopback port) or device-code sign-in, keeps the credential in
  * `huggingface.json`, renews it before it expires, and exposes only the account, never the token, to
- * clients. `token` and `tokenChanges` are for delivering the credential to the inference service.
+ * clients. `credential` and `credentialChanges` carry the token with its account identity to the
+ * inference service, from the same session snapshot.
  */
+export type HuggingFaceEngineCredential = Pick<HuggingFaceCredential, "accessToken" | "username">
+export const equivalentEngineCredentials = Option.getEquivalence<HuggingFaceEngineCredential>((a, b) =>
+  a.username === b.username && Redacted.value(a.accessToken) === Redacted.value(b.accessToken))
+
 export interface HuggingFaceAccountApi {
   readonly account: Effect.Effect<HuggingFaceAccountState>
-  readonly token: Effect.Effect<Option.Option<Redacted.Redacted<string>>>
-  readonly tokenChanges: Stream.Stream<Option.Option<Redacted.Redacted<string>>>
+  readonly credential: Effect.Effect<Option.Option<HuggingFaceEngineCredential>>
+  readonly credentialChanges: Stream.Stream<Option.Option<HuggingFaceEngineCredential>>
   readonly startBrowserSignIn: Effect.Effect<HuggingFaceBrowserSignIn, HuggingFaceSignInFailed>
   readonly startDeviceSignIn: Effect.Effect<HuggingFaceDeviceSignIn, HuggingFaceSignInFailed>
   readonly attemptOutcome: (attemptId: HuggingFaceSignInAttemptId) => Effect.Effect<HuggingFaceSignInOutcome>
@@ -468,13 +473,12 @@ export const HuggingFaceAccountLive: Layer.Layer<
     onSome: (credential) => FiberHandle.run(renewal, renew(credential)).pipe(Effect.asVoid),
   })
 
-  const tokenOf = (current: SessionState) => Option.map(current.credential, (credential) => credential.accessToken)
-  const sameToken = Option.getEquivalence<Redacted.Redacted<string>>((a, b) => Redacted.value(a) === Redacted.value(b))
+  const credentialOf = (current: SessionState) => Option.map(current.credential, ({ accessToken, username }) => ({ accessToken, username }))
 
   return HuggingFaceAccount.of({
     account: SubscriptionRef.get(state).pipe(Effect.map(accountOf)),
-    token: SubscriptionRef.get(state).pipe(Effect.map(tokenOf)),
-    tokenChanges: state.changes.pipe(Stream.map(tokenOf), Stream.changesWith(sameToken)),
+    credential: SubscriptionRef.get(state).pipe(Effect.map(credentialOf)),
+    credentialChanges: state.changes.pipe(Stream.map(credentialOf), Stream.changesWith(equivalentEngineCredentials)),
     startBrowserSignIn,
     startDeviceSignIn,
     attemptOutcome: (attemptId) => Ref.get(outcomes).pipe(

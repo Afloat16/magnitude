@@ -1,8 +1,8 @@
-import { Effect, Layer, Option, Redacted, Ref, Schedule, Stream } from "effect"
+import { Effect, Layer, Option, Ref, Schedule, Stream } from "effect"
 import { Models } from "@magnitudedev/acn-protocol"
 import { IcnHuggingFaceCredential } from "@magnitudedev/icn"
 import { AcnChanges } from "./changes"
-import { HuggingFaceAccount } from "./hugging-face-account"
+import { equivalentEngineCredentials, HuggingFaceAccount, type HuggingFaceEngineCredential } from "./hugging-face-account"
 
 /** What clients cache from the Hub through ICN, which reads differently for another account or none. */
 const hubReadOperations = [
@@ -26,16 +26,17 @@ export const HuggingFaceCredentialDeliveryLive: Layer.Layer<
   const account = yield* HuggingFaceAccount
   const icn = yield* IcnHuggingFaceCredential
   const changes = yield* AcnChanges
-  const signedInAs = account.account.pipe(Effect.map((state) => state._tag === "SignedIn" ? Option.some(state.username) : Option.none<string>()))
-  const shownAs = yield* Ref.make(yield* signedInAs)
-  const refetchHubReads = signedInAs.pipe(
-    Effect.flatMap((current) => Ref.getAndSet(shownAs, current).pipe(
+  const initial = yield* account.credential
+  const shownAs = yield* Ref.make(Option.map(initial, ({ username }) => username))
+  const refetchHubReads = (credential: Option.Option<HuggingFaceEngineCredential>) => {
+    const current = Option.map(credential, ({ username }) => username)
+    return Ref.getAndSet(shownAs, current).pipe(
       Effect.flatMap((previous) => Option.getEquivalence<string>((a, b) => a === b)(previous, current)
         ? Effect.void
         : Effect.forEach(hubReadOperations, (operation) => changes.publish({ operation }), { discard: true })),
-    )),
-  )
-  const deliver = (token: Effect.Effect.Success<typeof account.token>) => icn.configure(token).pipe(
+    )
+  }
+  const deliver = (credential: Option.Option<HuggingFaceEngineCredential>) => icn.configure(Option.map(credential, ({ accessToken }) => accessToken)).pipe(
     Effect.retry(Schedule.exponential("100 millis").pipe(Schedule.intersect(Schedule.recurs(4)))),
     Effect.catchAll((error) => Effect.logWarning("The inference service did not accept the Hugging Face sign-in; it stays anonymous").pipe(
       Effect.annotateLogs({ cause: error._tag }),
@@ -43,13 +44,13 @@ export const HuggingFaceCredentialDeliveryLive: Layer.Layer<
   )
   // The watch starts with the current token, so a change between the first delivery and the watch
   // is never lost; a token ICN already has is not sent again.
-  const initial = yield* account.token
   yield* deliver(initial)
   const delivered = yield* Ref.make(initial)
-  const same = Option.getEquivalence<Redacted.Redacted<string>>((a, b) => Redacted.value(a) === Redacted.value(b))
-  yield* account.tokenChanges.pipe(
-    Stream.runForEach((token) => Ref.get(delivered).pipe(
-      Effect.flatMap((last) => same(last, token) ? Effect.void : Ref.set(delivered, token).pipe(Effect.zipRight(deliver(token)), Effect.zipRight(refetchHubReads))),
+  yield* account.credentialChanges.pipe(
+    Stream.runForEach((credential) => Ref.get(delivered).pipe(
+      Effect.flatMap((last) => equivalentEngineCredentials(last, credential) ? Effect.void : Ref.set(delivered, credential).pipe(
+        Effect.zipRight(deliver(credential)), Effect.zipRight(refetchHubReads(credential)),
+      )),
     )),
     Effect.forkScoped,
   )
