@@ -31,6 +31,24 @@ describe("model references", () => {
     expect(Either.isLeft(pullReference("models/q.gguf"))).toBe(true)
   })
 
+  it("rejects malformed URL escapes through the model argument error channel", () => {
+    for (const input of [
+      "https://huggingface.co/owner/repo%",
+      "https://huggingface.co/owner/repo/tree/%FF",
+      "https://hf.co/owner/repo/blob/main/%E0%A4.gguf",
+    ]) {
+      expect(parseHuggingFaceReference(input)).toEqual(Option.none())
+      const result = pullReference(input)
+      expect(Either.isLeft(result)).toBe(true)
+      if (Either.isLeft(result)) expect(result.left._tag).toBe("ModelCommandError")
+    }
+  })
+
+  it("preserves valid escaped filenames and revision names", () => {
+    expect(parseHuggingFaceReference("https://hf.co/owner/repo/blob/release%2Fnext/weights%20q4.gguf"))
+      .toMatchObject(Option.some({ revision: Option.some("release/next"), file: Option.some("weights q4.gguf") }))
+  })
+
   it("reads the Hugging Face file a model ID names", () => {
     expect(huggingFaceFileOfModelId("hf:owner/Repo-GGUF/sub/model-Q4_K_M.gguf")).toEqual(Option.some("owner/Repo-GGUF/sub/model-Q4_K_M.gguf"))
     expect(huggingFaceFileOfModelId("hf:owner/Repo-GGUF")).toEqual(Option.none())

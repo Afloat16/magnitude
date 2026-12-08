@@ -64,8 +64,13 @@ const parseHuggingFaceUrl = (input: string): Option.Option<HuggingFaceReference>
   if (url === null || (url.protocol !== "https:" && url.protocol !== "http:") || !HUGGING_FACE_HOSTS.has(url.hostname)) {
     return Option.none()
   }
-  const [owner, repo, kind, revision, ...rest] = url.pathname.split("/").filter((part) => part.length > 0)
-    .map(decodeURIComponent)
+  let parts: string[]
+  try {
+    parts = url.pathname.split("/").filter((part) => part.length > 0).map(decodeURIComponent)
+  } catch {
+    return Option.none()
+  }
+  const [owner, repo, kind, revision, ...rest] = parts
   if (owner === undefined || repo === undefined) return Option.none()
   const file = (kind === "blob" || kind === "resolve") && rest.length > 0 ? Option.some(rest.join("/")) : Option.none()
   return Option.map(decodeRepository(`${owner}/${repo}`), (repository) => ({

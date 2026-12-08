@@ -36,6 +36,19 @@ describe("model references", () => {
       .toEqual(Either.right({ _tag: "Local", path: "C:\\models\\a.gguf" }))
   })
 
+  it("returns a validation error for malformed URL escapes in model and drafter input", () => {
+    for (const input of [
+      "https://huggingface.co/owner/repo%",
+      "huggingface.co/owner/repo/tree/%FF",
+      "https://hf.co/owner/repo/blob/main/%E0%A4.gguf",
+    ]) {
+      expect(Either.isLeft(parse(input))).toBe(true)
+      expect(drafterInput(input, mac)).toBe(input)
+    }
+    expect(parse("https://hf.co/owner/repo/blob/release%2Fnext/weights%20q4.gguf"))
+      .toMatchObject(Either.right({ revision: "release/next", file: Option.some("weights q4.gguf") }))
+  })
+
   it("refuses names that are neither", () => {
     expect(Either.isLeft(parse("not-a-repository"))).toBe(true)
     expect(Either.isLeft(parse("https://example.com/owner/repo"))).toBe(true)

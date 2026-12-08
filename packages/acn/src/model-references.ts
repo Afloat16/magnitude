@@ -34,8 +34,13 @@ const fromUrl = (input: string): Either.Either<ModelReference, string> => {
     return Either.left("This link isn't a valid URL")
   }
   if (!HUGGING_FACE_HOSTS.has(url.hostname)) return Either.left("Only huggingface.co links can be added")
-  const [owner, name, kind, revision, ...rest] = url.pathname.split("/").filter((part) => part.length > 0)
-    .map((part) => decodeURIComponent(part))
+  let parts: string[]
+  try {
+    parts = url.pathname.split("/").filter((part) => part.length > 0).map(decodeURIComponent)
+  } catch {
+    return Either.left("This link contains an invalid URL escape")
+  }
+  const [owner, name, kind, revision, ...rest] = parts
   return Either.map(repository(owner, name), (id): ModelReference => {
     const pinned = (kind === "tree" || kind === "blob" || kind === "resolve") && revision !== undefined
     const file = (kind === "blob" || kind === "resolve") && rest.length > 0 ? Option.some(rest.join("/")) : Option.none()
