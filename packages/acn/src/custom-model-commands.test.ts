@@ -2,7 +2,7 @@ import { BunFileSystem } from "@effect/platform-bun"
 import { Effect, Either, Layer, Option, Schema, Stream, SubscriptionRef } from "effect"
 import { describe, expect, it } from "vitest"
 import type { CustomModelsConfig } from "@magnitudedev/storage"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -1716,6 +1716,42 @@ describe("Explore models found elsewhere", () => {
 })
 
 describe("model locations", () => {
+  it.skipIf(process.platform === "win32")("adds a folder with trailing whitespace without selecting its similarly named neighbor", async () => {
+    const root = mkdtempSync(join(tmpdir(), "magnitude-literal-folder-"))
+    const neighbor = join(root, "models")
+    const folder = join(root, "models ")
+    mkdirSync(neighbor)
+    mkdirSync(folder)
+    try {
+      const { run } = harness({ config: customModelsConfig({ paths: [neighbor] }) })
+      const result = await run((commands, models) => Effect.gen(function* () {
+        yield* commands.addFolder(folder)
+        return { config: yield* models.get, locations: yield* commands.listLocations }
+      }))
+      expect(result.config.paths).toEqual([neighbor, folder])
+      expect(result.locations.find((location) => location.kind === "Folder" && location.paths[0].path === folder)?.state)
+        .toBe("Found")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("removes only the exact folder with trailing whitespace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "magnitude-literal-folder-"))
+    const neighbor = join(root, "models")
+    const folder = join(root, "models ")
+    try {
+      const { run } = harness({ config: customModelsConfig({ paths: [neighbor, folder] }) })
+      const config = await run((commands, models) => Effect.gen(function* () {
+        yield* commands.removeFolder(folder)
+        return yield* models.get
+      }))
+      expect(config.paths).toEqual([neighbor])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("validates, adds, and removes user folders and turns automatic locations off", async () => {
     const folder = mkdtempSync(join(tmpdir(), "magnitude-folder-"))
     const file = join(folder, "a.gguf")

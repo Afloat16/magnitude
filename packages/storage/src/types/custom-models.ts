@@ -7,7 +7,7 @@ import {
 import { Option, ParseResult, Schema } from 'effect'
 
 const PathSchema = Schema.NonEmptyTrimmedString.pipe(Schema.maxLength(4_096))
-const AbsolutePathSchema = PathSchema.pipe(Schema.filter((path) => path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path), {
+const AbsolutePathSchema = Schema.NonEmptyString.pipe(Schema.maxLength(4_096), Schema.filter((path) => path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path), {
   message: () => 'path must be absolute',
 }))
 /** Accepts canonical `hf:`/`local:` IDs and pre-upgrade legacy `<base>:<variant>` IDs so startup migration can rewrite them. */

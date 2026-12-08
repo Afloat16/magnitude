@@ -29,6 +29,13 @@ const config = {
 }
 
 describe('custom models configuration', () => {
+  it('round-trips whitespace that is part of an absolute folder name', () => {
+    const paths = ['/Users/x/models', '/Users/x/models ', '/Users/x/ models ']
+    const decoded = Either.getOrThrowWith(decode({ paths }), String)
+    expect(decoded.paths).toEqual(paths)
+    expect(Schema.encodeSync(CustomModelsConfigSchema)(decoded).paths).toEqual(paths)
+  })
+
   it('materializes an empty configuration', () => {
     expect(EMPTY_CUSTOM_MODELS_CONFIG).toEqual({ locations: {}, paths: [], added: {}, hidden: [], drafters: {}, contexts: {} })
   })

@@ -11,6 +11,7 @@ import {
 } from "@magnitudedev/sdk"
 import { servingAllocation, streamingStatus } from "@magnitudedev/client-common/fixtures/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { resolve } from "node:path"
 import {
   ADDED_MODEL_ID,
   CATALOG_DRAFTER_ID,
@@ -267,6 +268,16 @@ describe("model mutations accept hf: and local: IDs", () => {
 })
 
 describe("model folders", () => {
+  it.each([resolve("models "), " models "])("preserves the exact folder name %j", async (input) => {
+    const path = resolve(input)
+    const added = await runBoth({ addModelFolder: succeed() }, (options) => addModelFolder(input, options))
+    expect(added.models.addModelFolder).toHaveBeenCalledWith({ path })
+    expect(added.json).toEqual({ path })
+    const removed = await runBoth({ removeModelFolder: succeed() }, (options) => removeModelFolder(input, options))
+    expect(removed.models.removeModelFolder).toHaveBeenCalledWith({ path })
+    expect(removed.json).toEqual({ path })
+  })
+
   it("adds and removes a folder", async () => {
     const added = await runBoth({ addModelFolder: succeed() }, (options) => addModelFolder("/Volumes/External/models", options))
     expect(added.models.addModelFolder).toHaveBeenCalledWith({ path: "/Volumes/External/models" })

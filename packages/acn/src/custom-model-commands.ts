@@ -721,9 +721,8 @@ export const CustomModelCommandsLive: Layer.Layer<
   })
 
   const validateFolder = (path: string): Effect.Effect<string, ModelLocationError> => Effect.gen(function* () {
-    const trimmed = path.trim()
-    if (!isAbsolute(trimmed)) return yield* new InvalidDirectoryPath({ path })
-    const folder = normalize(trimmed)
+    if (!isAbsolute(path)) return yield* new InvalidDirectoryPath({ path })
+    const folder = normalize(path)
     const info = yield* fs.stat(folder).pipe(Effect.mapError((error) =>
       error._tag === "SystemError" && error.reason === "PermissionDenied"
         ? new DirectoryAccessDenied({ path: folder })
@@ -1018,12 +1017,11 @@ export const CustomModelCommandsLive: Layer.Layer<
     ),
 
     removeFolder: (path) => Effect.gen(function* () {
-      const trimmed = path.trim()
-      if (!isAbsolute(trimmed)) return yield* new InvalidDirectoryPath({ path })
-      const folder = normalize(trimmed)
+      if (!isAbsolute(path)) return yield* new InvalidDirectoryPath({ path })
+      const folder = normalize(path)
       yield* customModels.modify((config) => Effect.succeed([undefined, {
         ...config,
-        paths: config.paths.filter((existing) => existing !== folder && existing !== trimmed),
+        paths: config.paths.filter((existing) => existing !== folder && existing !== path),
       }] as const))
       yield* reconciler.push
     }),

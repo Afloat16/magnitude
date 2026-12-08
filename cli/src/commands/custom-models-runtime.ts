@@ -35,10 +35,9 @@ import {
 import { ensureTrailingNewline, jsonDocument, renderTable, commandEffect, asJson, type JsonOption } from "./output"
 
 const requirePath = (input: string, what: string): Effect.Effect<string, ModelCommandError> => {
-  const trimmed = input.trim()
-  return trimmed.length === 0
+  return input.trim().length === 0
     ? Effect.fail(new ModelCommandError({ message: `Expected ${what}` }))
-    : Effect.succeed(absolutePath(trimmed))
+    : Effect.succeed(absolutePath(input))
 }
 
 export const SetDrafterResultSchema = Schema.extend(
