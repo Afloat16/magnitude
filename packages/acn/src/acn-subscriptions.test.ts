@@ -1,9 +1,38 @@
 import { describe, expect, it } from "vitest"
-import { Effect, Ref } from "effect"
+import { Effect, Ref, TestClock, TestContext } from "effect"
 import { AcnSubscriptions, AcnSubscriptionsLive } from "./acn-subscriptions"
-import type { AcnSubscriptionControl } from "@magnitudedev/acn-protocol"
+import { ACN_SUBSCRIPTION_KEEPALIVE_INTERVAL_MS, type AcnSubscriptionControl } from "@magnitudedev/acn-protocol"
 
 describe("AcnSubscriptions", () => {
+  it("replaces a registration without letting its stale handle remove the new owner", async () => {
+    const program = Effect.gen(function* () {
+      const subscriptions = yield* AcnSubscriptions
+      const first = yield* Ref.make<AcnSubscriptionControl[]>([])
+      const second = yield* Ref.make<AcnSubscriptionControl[]>([])
+      const registration = (target: Ref.Ref<AcnSubscriptionControl[]>) => ({
+        clientId: 1,
+        requestId: "reused",
+        emit: (control: AcnSubscriptionControl) => Ref.update(target, (all) => [...all, control]),
+        close: Effect.void,
+      })
+      const old = yield* subscriptions.register(registration(first))
+      const current = yield* subscriptions.register(registration(second))
+      yield* old.unregister
+      yield* TestClock.adjust(`${ACN_SUBSCRIPTION_KEEPALIVE_INTERVAL_MS} millis`)
+      yield* subscriptions.terminate
+      yield* current.unregister
+      yield* TestClock.adjust(`${ACN_SUBSCRIPTION_KEEPALIVE_INTERVAL_MS} millis`)
+      return { old: yield* Ref.get(first), current: yield* Ref.get(second) }
+    }).pipe(Effect.provide(AcnSubscriptionsLive), Effect.provide(TestContext.TestContext))
+
+    const controls = await Effect.runPromise(Effect.scoped(program))
+    expect(controls.old).toEqual([])
+    expect(controls.current).toEqual([
+      { _tag: "keepalive" },
+      { _tag: "terminated", reason: "acn-shutdown" },
+    ])
+  })
+
   it("broadcasts ACN termination to every registered subscription", async () => {
     const program = Effect.gen(function* () {
       const subscriptions = yield* AcnSubscriptions
