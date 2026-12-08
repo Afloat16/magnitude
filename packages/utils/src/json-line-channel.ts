@@ -13,6 +13,7 @@ export const receiveJsonLines = <A, I>(socket: Duplex, schema: Schema.Schema<A, 
     const decoder = new StringDecoder("utf8")
     let pending = ""
     let failed = false
+    let ended = false
     const fail = (message: string) => {
       if (failed) return
       failed = true
@@ -36,14 +37,22 @@ export const receiveJsonLines = <A, I>(socket: Duplex, schema: Schema.Schema<A, 
     }
     const onError = (error: Error) => fail(error.message)
     const onEnd = () => {
+      ended = true
+      if (failed) return
       pending += decoder.end()
       if (pending.length) fail("Incomplete control frame at EOF")
       else void emit.end()
     }
+    const onClose = () => { if (!ended) fail("Control channel closed before EOF") }
     socket.on("data", onData)
     socket.on("error", onError)
     socket.on("end", onEnd)
-    return () => { socket.off("data", onData); socket.off("error", onError); socket.off("end", onEnd) }
+    socket.on("close", onClose)
+    if (socket.readableEnded) onEnd()
+    else if (socket.destroyed) onClose()
+    return () => {
+      socket.off("data", onData); socket.off("error", onError); socket.off("end", onEnd); socket.off("close", onClose)
+    }
   }), cleanup => Effect.sync(cleanup)),
 )
 
