@@ -471,18 +471,28 @@ const responseStream = <A extends StreamOperationDescriptor>(
       ? new SseFramer(connection.maxFrameBytes)
       : new NdjsonFramer(connection.maxFrameBytes);
   let terminated = false;
+  const frame = (read: () => ReadonlyArray<WireEvent>) => Effect.try({
+    try: read,
+    catch: (cause) => new GeneratedClientInvalidResponseError({
+      operationId: operation.operationId,
+      status: response.status,
+      message: "Unable to frame the streaming response",
+      cause: Option.some(cause),
+    }),
+  });
   const framed = response.stream.pipe(
-    Stream.decodeText(),
-    Stream.mapConcat((chunk) => framer.push(chunk)),
-    Stream.concat(
-      Stream.sync(() => framer.finish()).pipe(Stream.flattenIterables)
-    ),
     Stream.mapError(
       (cause) =>
         new GeneratedClientTransportError({
           operationId: operation.operationId,
           cause,
         })
+    ),
+    Stream.decodeText(),
+    Stream.mapEffect((chunk) => frame(() => framer.push(chunk))),
+    Stream.flattenIterables,
+    Stream.concat(
+      Stream.fromEffect(frame(() => framer.finish())).pipe(Stream.flattenIterables)
     ),
     Stream.tap(({ id }) =>
       Option.match(id, {

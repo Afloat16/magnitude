@@ -1,10 +1,11 @@
 import * as HttpClient from "@effect/platform/HttpClient";
 import type * as HttpClientRequest from "@effect/platform/HttpClientRequest";
 import * as HttpClientResponse from "@effect/platform/HttpClientResponse";
-import { Chunk, Effect, Schema, Stream } from "effect";
+import { Chunk, Effect, Either, Option, Schema, Stream } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   GeneratedClientIncompleteStreamError,
+  GeneratedClientInvalidResponseError,
   GeneratedClientRemoteError,
   makeHttpOperation,
   makeStreamOperation,
@@ -30,6 +31,33 @@ const descriptor = {
 } as const;
 
 describe("generated stream client runtime", () => {
+  it.each(["sse", "ndjson"] as const)("reports oversized %s frames as typed response failures", async (transport) => {
+    const http = HttpClient.make((request) => Effect.succeed(
+      HttpClientResponse.fromWeb(request, new Response(
+        transport === "sse" ? 'data: {"value":12345}\n\n' : '{"value":12345}\n',
+      )),
+    ));
+    const call = makeStreamOperation(http, {
+      baseUrl: "http://127.0.0.1:1",
+      maxFrameBytes: 8,
+    }, { ...descriptor, transport });
+    const result = await Effect.runPromise(call({
+      path: { model_id: "model" },
+      urlParams: { follow: false },
+      payload: { count: 1 },
+    }).pipe(
+      Effect.flatMap((response) => Stream.runDrain(response.events)),
+      Effect.either,
+    ));
+    expect(Either.isLeft(result)).toBe(true);
+    if (Either.isRight(result)) throw new Error("expected a typed response failure");
+    expect(result.left).toBeInstanceOf(GeneratedClientInvalidResponseError);
+    if (!(result.left instanceof GeneratedClientInvalidResponseError)) throw new Error("unexpected failure");
+    expect(result.left.operationId).toBe("fixtureStream");
+    expect(result.left.status).toBe(200);
+    expect(Option.getOrThrow(result.left.cause)).toEqual(new Error(`${transport.toUpperCase()} frame exceeds 8 bytes`));
+  });
+
   it("executes ordinary descriptors with the same typed response boundary", async () => {
     const operation = {
       operationId: "getFixture",
