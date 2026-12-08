@@ -21,6 +21,57 @@ const icn = {
   },
 }
 
+describe("connection-specific proxy headers", () => {
+  test.each([
+    ["opaque", "/inference/v1/models", proxyOpenAiInferenceRequest],
+    ["rewritten", "/inference/v1/proxies/hermes/models", proxyHermesInferenceRequest],
+  ] as const)("strips nominated headers in both directions for %s responses", async (_kind, path, proxy) => {
+    const source = new Request(`http://127.0.0.1:10100${path}`, {
+      headers: {
+        connection: "keep-alive, X-Request-Hop, , x-second-hop",
+        "x-request-hop": "private-to-caller-connection",
+        "x-second-hop": "also-private",
+        "x-request-end-to-end": "preserved",
+      },
+    })
+    let sent: Headers | undefined
+    const response = await proxy(source, icn, async (_input, init) => {
+      sent = new Headers(init?.headers)
+      return Response.json({ data: [{ id: "model" }] }, {
+        headers: {
+          connection: "X-Response-Hop, keep-alive",
+          "x-response-hop": "private-to-engine-connection",
+          "x-response-end-to-end": "preserved",
+        },
+      })
+    })
+
+    expect(sent?.get("connection")).toBeNull()
+    expect(sent?.get("x-request-hop")).toBeNull()
+    expect(sent?.get("x-second-hop")).toBeNull()
+    expect(sent?.get("x-request-end-to-end")).toBe("preserved")
+    expect(sent?.get("authorization")).toBe("Bearer private-icn-token")
+    expect(response.headers.get("connection")).toBeNull()
+    expect(response.headers.get("x-response-hop")).toBeNull()
+    expect(response.headers.get("x-response-end-to-end")).toBe("preserved")
+    expect(source.headers.get("x-request-hop")).toBe("private-to-caller-connection")
+    expect(await response.json()).toEqual({
+      data: [{ id: _kind === "rewritten" ? `${LOCAL_HERMES_MODEL_PREFIX}model` : "model" }],
+    })
+  })
+
+  test("removes nominated fields from the Codex WebSocket handshake", () => {
+    const target = codexWebSocketTarget(
+      '{"type":"response.create","model":"gpt-5.6-sol","input":[]}',
+      new Headers({ connection: "upgrade, X-Connection-Secret", "x-connection-secret": "secret" }),
+      icn,
+    )
+    if (target._tag !== "Target") throw new Error("expected a target")
+    expect(target.headers.get("x-connection-secret")).toBeNull()
+    expect(target.headers.get("connection")).toBeNull()
+  })
+})
+
 describe("Anthropic inference gateway", () => {
   test("removes only the anthropic-local prefix from canonical hf identities", async () => {
     const model = "hf:unsloth/Qwen-GGUF/quants/Qwen-Q4.gguf"

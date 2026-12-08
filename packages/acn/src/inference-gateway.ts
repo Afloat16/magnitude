@@ -118,6 +118,17 @@ const originalBody = (payload: BodyInit | null): ForwardedBody => ({ _tag: "Orig
 const rewrittenBody = (payload: ArrayBuffer): ForwardedBody => ({ _tag: "Rewritten", payload })
 const noBody: ForwardedBody = { _tag: "Absent", payload: undefined }
 
+/** A Connection field can nominate additional headers that belong to this hop. */
+const forwardedHeaders = (source: Headers): Headers => {
+  const headers = new Headers(source)
+  for (const field of source.get("connection")?.split(",") ?? []) {
+    const name = field.trim()
+    if (/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) headers.delete(name)
+  }
+  for (const header of HOP_BY_HOP_HEADERS) headers.delete(header)
+  return headers
+}
+
 /**
  * The headers and body forwarded for `body`. This is the only place a forwarded request's
  * headers are derived from its source, so headers describing bytes a route does not forward
@@ -127,11 +138,10 @@ const forwardedRequest = (
   source: Headers,
   body: ForwardedBody,
 ): { readonly headers: Headers; readonly body: ForwardedBody["payload"] } => {
-  const headers = new Headers(source)
+  const headers = forwardedHeaders(source)
   headers.delete("host")
   headers.delete("x-magnitude-acn-id")
   headers.delete("magnitude-gateway-model")
-  for (const header of HOP_BY_HOP_HEADERS) headers.delete(header)
   if (body._tag !== "Original") {
     for (const header of BYTE_DESCRIBING_HEADERS) headers.delete(header)
   }
@@ -140,8 +150,7 @@ const forwardedRequest = (
 }
 
 const responseFromUpstream = (response: Response): Response => {
-  const headers = new Headers(response.headers)
-  for (const header of HOP_BY_HOP_HEADERS) headers.delete(header)
+  const headers = forwardedHeaders(response.headers)
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -855,8 +864,8 @@ const hermesLocalModels = async (
       return { ...model, id: `${LOCAL_HERMES_MODEL_PREFIX}${model.id}` }
     })
   }
-  const responseHeaders = new Headers(response.headers)
-  for (const header of [...HOP_BY_HOP_HEADERS, ...BYTE_DESCRIBING_HEADERS]) {
+  const responseHeaders = forwardedHeaders(response.headers)
+  for (const header of BYTE_DESCRIBING_HEADERS) {
     responseHeaders.delete(header)
   }
   responseHeaders.set("content-type", "application/json")
