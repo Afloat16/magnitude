@@ -39,7 +39,9 @@ export const findExecutable = (
   const suffixes = windows
     ? [...(extname(name) === "" ? [] : [""]), ...(pathext ?? DEFAULT_PATHEXT).split(";").filter(Boolean)]
     : [""]
-  for (const directory of searchPath.split(windows ? ";" : delimiter).filter(Boolean)) {
+  for (const entry of searchPath.split(windows ? ";" : delimiter).filter(Boolean)) {
+    const directory = windows && entry.startsWith('"') && entry.endsWith('"')
+      ? entry.slice(1, -1) : entry
     for (const suffix of suffixes) {
       const candidate = resolve(directory, `${name}${suffix}`)
       if (isExecutableFile(candidate, platform)) return candidate

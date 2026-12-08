@@ -31,6 +31,18 @@ describe("findExecutable", () => {
     mkdirSync(join(directory, "codex.cmd"))
     expect(findExecutable("codex", directory, "win32", ".cmd")).toBeUndefined()
   })
+
+  it("finds Windows harnesses in quoted PATH entries without changing their precedence", () => {
+    const first = mkdtempSync(join(tmpdir(), "magnitude-quoted-path-"))
+    const directory = join(first, "Program Files", "harness")
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, "codex.cmd"), "")
+    const fallback = npmGlobalDirectory()
+    expect(findExecutable("codex", `"${directory}";${fallback}`, "win32", ".cmd"))
+      .toBe(join(directory, "codex.cmd"))
+    expect(findExecutable("codex", `${fallback};"${directory}"`, "win32", ".cmd"))
+      .toBe(join(fallback, "codex.cmd"))
+  })
 })
 
 describe("harnessCommand", () => {
